@@ -24,6 +24,14 @@ button.on,button:active{background:#e8734a}
 #steer{left:calc(14px + env(safe-area-inset-left))}#pedals{right:calc(14px + env(safe-area-inset-right))}
 .pad button{min-width:68px;height:68px;padding:8px}
 @media(orientation:portrait){#pedals{bottom:100px}#start{bottom:190px}#info{top:130px}}
+#joy{position:fixed;left:calc(20px + env(safe-area-inset-left));bottom:calc(20px + env(safe-area-inset-bottom));width:130px;height:130px;border-radius:50%;background:#0b4f5c88;border:2px solid #fff8;touch-action:none}
+#knob{position:absolute;left:38px;top:38px;width:50px;height:50px;border-radius:50%;background:#fff;pointer-events:none}
+#acts{right:calc(14px + env(safe-area-inset-right))}
+#door{position:fixed;left:50%;bottom:170px;transform:translateX(-50%);background:#1f8a5e;white-space:nowrap}
+@media(orientation:portrait){#door{bottom:260px}}
+#buy{position:fixed;left:50%;bottom:230px;transform:translateX(-50%);background:#c96a16;white-space:nowrap}
+@media(orientation:portrait){#buy{bottom:320px}}
+#wallet{font-size:14px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
@@ -35,15 +43,19 @@ button.on,button:active{background:#e8734a}
 </div>
 <div id="hud" hidden>
   <canvas id="map" width="240" height="240"></canvas>
-  <div id="info"><b id="speed">0</b> km/h <span id="gearText">D</span><div id="goal"></div></div>
-  <div id="top"><button id="cam">Camera</button><button id="pause">Pause</button></div>
+  <div id="info"><b id="speed">0</b> km/h <span id="gearText">D</span><div id="goal"></div><div id="wallet"></div></div>
+  <div id="top"><button id="horn">Horn</button><button id="cam">Camera</button><button id="pause">Pause</button></div>
   <button id="start">Start engine</button>
+  <button id="door" hidden></button><button id="buy" hidden></button>
+  <div id="joy" hidden><div id="knob"></div></div>
+  <div id="acts" class="pad" hidden><button id="act">Dance</button><button data-key="run">Run</button><button id="jump">Jump</button></div>
   <div id="steer" class="pad"><button data-key="left" aria-label="Steer left">◀</button><button data-key="right" aria-label="Steer right">▶</button></div>
   <div id="pedals" class="pad"><button id="gear">Reverse</button><button data-key="brake">Brake</button><button data-key="gas">Go</button></div>
 </div>
 <div id="paused" class="screen" hidden><h2>Paused</h2><button id="resume">Resume</button><button data-open="settings">Settings</button><button id="restart">Restart drive</button><button id="quit">Main menu</button></div>
 <div id="settings" class="screen" hidden><h2>Settings</h2>
   <label><input type="checkbox" id="sound" checked> Sound</label>
+  <label><input type="checkbox" id="music" checked> Music</label>
   <label><input type="checkbox" id="shadows" checked> Shadows</label>
   <button data-close>Done</button></div>
 <div id="about" class="screen" hidden><h2>About</h2><p>Drive your white Liva down the coast road and park by the sea at sunset.</p><button data-close>Done</button></div>
@@ -123,7 +135,7 @@ function buildWorld(s) {
   for (const x of [-7, 7]) { box(s, 1.4, 6, 1.4, '#b5482f', x, 3, 190); colliders.push({ x, z: 190, r: 1 }); }
   const c = document.createElement('canvas'); c.width = 512; c.height = 80;
   const g = c.getContext('2d'); g.fillStyle = '#0b4f5c'; g.fillRect(0, 0, 512, 80);
-  g.fillStyle = '#ffd27a'; g.font = 'bold 48px Georgia'; g.textAlign = 'center'; g.fillText('HELLO BEACH', 256, 56);
+  g.fillStyle = '#ffd27a'; g.font = 'bold 48px Georgia'; g.textAlign = 'center'; g.fillText('KOZHIKODE BEACH', 256, 56);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(15.4, 2.4), new THREE.MeshBasicMaterial({ map: t }));
   sign.position.set(0, 6.6, 189.9); sign.rotation.y = Math.PI; s.add(sign);
@@ -223,35 +235,189 @@ function updateCar(c, input, gear, running, dt) {
   c.fronts.forEach(p => p.rotation.y = c.steer);
 }
 
-let ctx, master, engine, engineGain, sea, birds = 0;
+
+const BEDS = [...Array(12)].map((_, i) => ({ x: -60.4 + (i % 6) * 22 + (i > 5 ? 9 : 0), z: 248 + (i > 5 ? 18 : 0) }));
+
+function createPlayer(scene) {
+  const mesh = new THREE.Group(); mesh.visible = false; scene.add(mesh);
+  const limb = (x, y, parts) => {
+    const g = new THREE.Group(); g.position.set(x, y, 0); mesh.add(g);
+    for (const [w, h, color, oy] of parts) box(g, w, h, w, color, 0, oy, 0);
+    return g;
+  };
+  const legs = [-.14, .14].map(x => limb(x, .9, [[.22, .45, '#24466b', -.22], [.16, .45, '#a66f4b', -.67]]));
+  const arms = [-.39, .39].map(x => limb(x, 1.48, [[.17, .3, '#e8523f', -.15], [.13, .38, '#a66f4b', -.48]]));
+  box(mesh, .58, .64, .32, '#e8523f', 0, 1.22, 0);
+  const ball = (r, color, parent) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshStandardMaterial({ color, flatShading: true }));
+    m.castShadow = true; parent.add(m); return m;
+  };
+  ball(.23, '#a66f4b', mesh).position.y = 1.78;
+  ball(.24, '#17100c', mesh).position.set(0, 1.86, -.05);
+  const beachBall = ball(.35, '#ffd23f', scene); beachBall.position.set(12, .35, 242);
+  return { mesh, legs, arms, beachBall, bv: new THREE.Vector3(), x: 0, y: 0, z: 0, vy: 0, heading: 0, mode: 'walk', step: 0 };
+}
+
+function action(p) {
+  if (p.mode !== 'walk') { if (p.mode === 'relax') p.x += 1.6; p.mode = 'walk'; return; }
+  const bed = BEDS.find(b => Math.hypot(p.x - b.x, p.z - b.z) < 2.4);
+  if (bed) { p.mode = 'relax'; p.x = bed.x; p.z = bed.z; } else p.mode = 'dance';
+}
+function actionLabel(p) {
+  if (p.mode !== 'walk') return p.mode === 'relax' ? 'Get up' : 'Stop';
+  return BEDS.some(b => Math.hypot(p.x - b.x, p.z - b.z) < 2.4) ? 'Relax' : 'Dance';
+}
+const jump = p => { if (p.mode === 'walk' && p.y === 0 && p.z < 291) p.vy = 5; };
+
+function updatePlayer(p, jx, jy, run, yaw, car, sec, dt) {
+  const amount = Math.min(1, Math.hypot(jx, jy)), swim = p.z > 291;
+  if (amount > .1 && p.mode !== 'walk') action(p);
+  if (amount > .1) {
+    const dx = -Math.sin(yaw) * jy - Math.cos(yaw) * jx, dz = -Math.cos(yaw) * jy + Math.sin(yaw) * jx;
+    const speed = (swim ? 2 : run ? 6.5 : 3) * amount, len = Math.hypot(dx, dz);
+    p.x += dx / len * speed * dt; p.z += dz / len * speed * dt;
+    p.heading = Math.atan2(dx, dz); p.step += speed * dt * 2.6;
+  }
+  if (p.mode !== 'relax') {
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    const solids = colliders.concat([1.1, 0, -1.1].map(o => ({ x: car.x + fx * o, z: car.z + fz * o, r: .9 })));
+    for (const k of solids) {
+      const dx = p.x - k.x, dz = p.z - k.z, d = Math.hypot(dx, dz), min = k.r + .35;
+      if (d < min && d > 0) { p.x = k.x + dx / d * min; p.z = k.z + dz / d * min; }
+    }
+  }
+  p.x = THREE.MathUtils.clamp(p.x, -90, 90); p.z = THREE.MathUtils.clamp(p.z, -18, 325);
+  p.vy -= 13 * dt; p.y = Math.max(0, p.y + p.vy * dt); if (p.y === 0) p.vy = 0;
+
+  const s = amount > .1 ? Math.sin(p.step) * (run ? .9 : .6) : 0;
+  p.legs[0].rotation.x = s; p.legs[1].rotation.x = -s;
+  p.arms[0].rotation.set(-s, 0, 0); p.arms[1].rotation.set(s, 0, 0);
+  let y = p.y, z = p.z, tilt = 0, turn = p.heading;
+  if (swim) { y = -1.05 + Math.sin(sec * 2) * .1; p.arms.forEach((a, i) => a.rotation.x = sec * 5 + i * Math.PI); }
+  if (p.mode === 'dance') {
+    p.arms.forEach((a, i) => a.rotation.z = (i ? 1 : -1) * (2.4 + Math.sin(sec * 8) * .4));
+    y += Math.abs(Math.sin(sec * 6)) * .2; turn += Math.sin(sec * 3) * .8;
+  }
+  if (p.mode === 'relax') { y = .65; z += .9; tilt = -Math.PI / 2; turn = 0; }
+  p.mesh.position.set(p.x, y, z); p.mesh.rotation.set(tilt, turn, 0);
+
+  // Beach ball: walk into it to kick it
+  const b = p.beachBall.position, bx = b.x - p.x, bz = b.z - p.z, d = Math.hypot(bx, bz);
+  if (d < .75 && d > 0 && p.mode === 'walk') p.bv.set(bx / d * (run ? 10 : 6), 0, bz / d * (run ? 10 : 6));
+  b.addScaledVector(p.bv, dt); p.bv.multiplyScalar(1 - .9 * dt);
+  if (Math.abs(b.x) > 80) p.bv.x = -Math.sign(b.x) * Math.abs(p.bv.x);
+  if (b.z < 236 || b.z > 286) p.bv.z = (b.z < 236 ? 1 : -1) * Math.abs(p.bv.z);
+  p.beachBall.rotation.x += p.bv.z * dt * 3; p.beachBall.rotation.z -= p.bv.x * dt * 3;
+}
+
+
+const STALLS = [
+  ['ഉപ്പിലിട്ടത്', 20, -48], ['ഐസ് അച്ചാർ', 30, -34], ['കുലുക്കി സർബത്ത്', 25, -20],
+  ['ഐസ്ക്രീം', 40, 6], ['കളിപ്പാട്ടം', 60, 20], ['ശംഖ് മാല', 50, 34]
+].map(([name, price, x]) => ({ name, price, x, z: 239 }));
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function buildShops(s) {
+  const tiles = canvasTex(128, 128, g => {
+    g.fillStyle = '#b4472b'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#6e2616'; g.lineWidth = 3;
+    for (let y = 0; y < 128; y += 16) for (let x = 0; x < 128; x += 16) { g.beginPath(); g.arc(x + 8, y + 6, 8, 0, Math.PI); g.stroke(); }
+  });
+  const roofMat = new THREE.MeshStandardMaterial({ map: tiles });
+  const bright = ['#c8d94a', '#e8523f', '#f2a134', '#7ab648'];
+  STALLS.forEach((k, n) => {
+    const g = new THREE.Group(); g.position.set(k.x, 0, k.z); s.add(g);
+    for (const x of [-2.6, 2.6]) for (const z of [-1.2, 1.2]) box(g, .18, 3, .18, '#5a3921', x, 1.5, z);
+    for (const side of [-1, 1]) {
+      const r = new THREE.Mesh(new THREE.BoxGeometry(6.2, .14, 1.9), roofMat);
+      r.position.set(0, 3.35, side * .82); r.rotation.x = side * .45; r.castShadow = true; g.add(r);
+    }
+    box(g, 5.4, 1, .8, ['#1f7a5c', '#1f6f9e', '#b5482f'][n % 3], 0, .5, -.9);
+    for (let i = 0; i < 9; i++) { // glass jars and goods
+      box(g, .36, .42, .36, bright[(i + n) % 4], -2.2 + i * .55, 1.22, -.9, { transparent: true, opacity: .85, roughness: .15 });
+      box(g, .4, .08, .4, '#c9302c', -2.2 + i * .55, 1.47, -.9);
+    }
+    for (let i = 0; i < 4; i++) box(g, .14, .42, .14, '#f2d13d', -2.3 + i * .15, 2.35, -1.25).rotation.z = i * .2 - .3;
+    box(g, .6, 1.5, .35, bright[n % 4], .8, .9, .4); box(g, .34, .34, .34, '#a66f4b', .8, 1.85, .4); // vendor
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(5, .9), new THREE.MeshBasicMaterial({ map: canvasTex(512, 92, c => {
+      c.fillStyle = '#fdf0c8'; c.fillRect(0, 0, 512, 92); c.fillStyle = '#8c1c13'; c.font = 'bold 44px sans-serif';
+      c.textAlign = 'center'; c.fillText(`${k.name} ₹${k.price}`, 256, 62);
+    }) }));
+    sign.position.set(0, 2.8, -1.75); sign.rotation.y = Math.PI; g.add(sign);
+    for (const x of [-1.8, 0, 1.8]) colliders.push({ x: k.x + x, z: k.z, r: 1.25 });
+  });
+  // Old sea pier
+  for (let z = 292; z < 330; z += 5) for (const x of [-46, -42]) {
+    box(s, .35, 2.6 - (z % 3) * .4, .35, '#5b3a2a', x, .6, z); colliders.push({ x, z, r: .4 });
+  }
+  // Lighthouse
+  for (let i = 0; i < 6; i++) box(s, 3.4 - i * .25, 3, 3.4 - i * .25, i % 2 ? '#c0392b' : '#f5f5f0', 70, 1.5 + i * 3, 278);
+  box(s, 2.4, 1.4, 2.4, '#ffe08a', 70, 18.7, 278, { emissive: '#ffbb33' }); colliders.push({ x: 70, z: 278, r: 2.4 });
+  // Autorickshaws by the gate
+  for (const [x, z] of [[12, 180], [12, 172]]) {
+    box(s, 1.5, .9, 2.4, '#1c1c1c', x, .8, z); box(s, 1.55, .35, 2.45, '#f2c200', x, 1.35, z); box(s, 1.5, .25, 2, '#f2c200', x, 2.15, z - .2);
+    for (const dx of [-.7, .7]) { box(s, .08, .7, .08, '#222', x + dx, 1.8, z + .6); box(s, .25, .55, .55, '#111', x + dx, .3, z - .7); }
+    box(s, .25, .55, .55, '#111', x, .3, z + 1); colliders.push({ x, z, r: 1.4 });
+  }
+  // Festival flags
+  for (let x = -55; x <= 42; x += 1.6) box(s, .5, .5, .03, bright[Math.abs(Math.round(x)) % 4], x, 4.4 + Math.sin(x) * .15, 235).rotation.z = Math.PI / 4;
+}
+const nearShop = p => STALLS.find(k => Math.hypot(p.x - k.x, p.z - (k.z - 2)) < 3);
+
+let ctx, master, engine, engine2, engineGain, sea, noiseBuf;
+let nextNote = 0, nextBird = 0, nextStep = 0, nextSkid = 0, noteI = 0;
 function initAudio() {
   if (ctx) return ctx.resume();
   ctx = new (window.AudioContext || window.webkitAudioContext)();
   master = ctx.createGain(); master.connect(ctx.destination);
-  engine = ctx.createOscillator(); engine.type = 'sawtooth';
-  const low = ctx.createBiquadFilter(); low.frequency.value = 350;
-  engineGain = ctx.createGain(); engineGain.gain.value = 0;
-  engine.connect(low).connect(engineGain).connect(master); engine.start();
-  const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = buf.getChannelData(0);
+  const low = ctx.createBiquadFilter(); low.frequency.value = 500;
+  engineGain = ctx.createGain(); engineGain.gain.value = 0; low.connect(engineGain).connect(master);
+  engine = ctx.createOscillator(); engine.type = 'sawtooth'; engine.connect(low); engine.start();
+  engine2 = ctx.createOscillator(); engine2.type = 'square'; engine2.connect(low); engine2.start();
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  const noise = ctx.createBufferSource(); noise.buffer = buf; noise.loop = true;
-  const f = ctx.createBiquadFilter(); f.frequency.value = 500; sea = ctx.createGain(); sea.gain.value = 0;
-  noise.connect(f).connect(sea).connect(master); noise.start();
+  const n = ctx.createBufferSource(); n.buffer = noiseBuf; n.loop = true;
+  const f = ctx.createBiquadFilter(); f.frequency.value = 600; sea = ctx.createGain(); sea.gain.value = 0;
+  n.connect(f).connect(sea).connect(master); n.start();
 }
-function chirp() {
-  const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
-  o.frequency.setValueAtTime(2200 + Math.random() * 900, t); o.frequency.exponentialRampToValueAtTime(3600, t + .12);
-  g.gain.setValueAtTime(.04, t); g.gain.exponentialRampToValueAtTime(.001, t + .15);
-  o.connect(g).connect(master); o.start(t); o.stop(t + .16);
-}
-function updateAudio(on, running, speed, z, sec) {
+function tone(from, to, dur, vol, type = 'sine', delay = 0) {
   if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(master); o.start(t); o.stop(t + dur);
+}
+function hiss(freq, dur, vol) {
+  const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime;
+  n.buffer = noiseBuf; f.type = 'bandpass'; f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + dur);
+}
+const horn = () => { tone(420, 415, .5, .15, 'square'); tone(520, 515, .5, .12, 'square'); };
+const ignition = () => { for (let i = 0; i < 6; i++) tone(90, 60, .09, .25, 'sawtooth', i * .11); };
+const chime = () => [660, 880, 1320].forEach((f, i) => tone(f, f, .25, .12, 'triangle', i * .09));
+function updateAudio(on, running, speed, z, sec, x) {
+  if (!ctx || ctx.state !== 'running') return;
   master.gain.value = on ? 1 : 0;
-  const s = Math.abs(speed);
-  engine.frequency.value = 38 + (s % 8) * 7 + s * 1.5;
-  engineGain.gain.value = running ? .08 + s * .002 : 0;
-  sea.gain.value = Math.max(.02, Math.min(1, (z - 120) / 160)) * (.25 + .15 * Math.sin(sec * 1.6));
-  if (on && sec > birds) { chirp(); birds = sec + 1 + Math.random() * 5; }
+  const s = Math.abs(speed), rpm = 40 + (s % 8) * 8 + s * 1.6 + (x.gas ? 18 : 0);
+  engine.frequency.setTargetAtTime(rpm, ctx.currentTime, .08);
+  engine2.frequency.setTargetAtTime(rpm * .5, ctx.currentTime, .08);
+  engineGain.gain.setTargetAtTime(running ? (x.gas ? .13 : .07) : 0, ctx.currentTime, .1);
+  sea.gain.value = Math.max(.03, Math.min(1, (z - 120) / 160)) * (.3 + .2 * Math.sin(sec * 1.4));
+  if (x.brake && s > 6 && sec > nextSkid) { hiss(2500, .3, .2); nextSkid = sec + .3; }
+  if (x.walking && sec > nextStep) { hiss(z > 291 ? 900 : 300, z > 291 ? .35 : .09, .25); nextStep = sec + (x.run ? .27 : .45); }
+  if (x.music && sec > nextNote) { // soft tune in the Mohanam scale
+    const scale = [262, 294, 330, 392, 440, 523], f = scale[[0, 2, 3, 4, 5, 4, 3, 2, 1, 2, 3, 1, 0, 1, 2, 0][noteI++ % 16]];
+    tone(f, f, .8, .06, 'triangle'); if (noteI % 4 === 1) tone(131, 131, 1.6, .07); nextNote = sec + .45;
+  }
+  if (sec > nextBird) {
+    if (Math.random() < .4) { tone(750, 480, .22, .06, 'sawtooth'); tone(720, 460, .25, .05, 'sawtooth', .3); } // crow
+    else tone(2400, 3600, .14, .04);
+    nextBird = sec + 2 + Math.random() * 5;
+  }
 }
 const pauseAudio = () => ctx?.suspend();
 
@@ -272,19 +438,22 @@ sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
 Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35, far: 150 });
 scene.add(sun, sun.target);
 const animateWorld = buildWorld(scene);
+buildShops(scene);
 const car = createCar(); scene.add(car.mesh);
 Object.assign(car, { x: save.x ?? -2.2, z: save.z ?? 0, heading: save.heading ?? 0 });
 
-const input = { gas: 0, brake: 0, left: 0, right: 0 };
-let state = 'menu', running = false, gear = 1, view = 0, parked = false;
+const input = { gas: 0, brake: 0, left: 0, right: 0, run: 0 };
+const player = createPlayer(scene), joy = { x: 0, y: 0 };
+let coins = save.coins ?? 500, bag = save.bag ?? {};
+let onFoot = false, yaw = 0, state = 'menu', running = false, gear = 1, view = 0, parked = false;
 
 const resize = () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < 1 ? 78 : 62; camera.updateProjectionMatrix(); };
 addEventListener('resize', resize); resize();
 
 function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify({ x: car.x, z: car.z, heading: car.heading, sound: $('sound').checked, shadows: $('shadows').checked })); } catch {}
+  try { localStorage.setItem(KEY, JSON.stringify({ x: car.x, z: car.z, heading: car.heading, coins, bag, music: $('music').checked, sound: $('sound').checked, shadows: $('shadows').checked })); } catch {}
 }
-const release = () => { for (const k in input) input[k] = 0; document.querySelectorAll('[data-key]').forEach(b => b.classList.remove('on')); };
+const release = () => { joy.x = joy.y = 0; $('knob').style.transform = ''; for (const k in input) input[k] = 0; document.querySelectorAll('[data-key]').forEach(b => b.classList.remove('on')); };
 function setState(s) {
   state = s; release();
   $('menu').hidden = s !== 'menu'; $('hud').hidden = s !== 'play'; $('paused').hidden = s !== 'paused';
@@ -292,12 +461,52 @@ function setState(s) {
 }
 const setGear = g => { gear = g; $('gearText').textContent = g > 0 ? 'D' : 'R'; $('gear').textContent = g > 0 ? 'Reverse' : 'Drive'; };
 const toggleGear = () => { if (Math.abs(car.speed) < 1) setGear(-gear); };
-const start = () => { running = !running; $('start').textContent = running ? 'Stop engine' : 'Start engine'; };
+function foot(v) {
+  onFoot = v; release(); snap = true; player.mesh.visible = v;
+  $('steer').hidden = $('pedals').hidden = $('start').hidden = v;
+  $('joy').hidden = $('acts').hidden = !v;
+}
+const canExit = () => Math.abs(car.speed) < .3 && car.x > 3 && car.x < 38 && car.z > 196 && car.z < 235;
+const nearCar = () => Math.hypot(player.x - car.x, player.z - car.z) < 3.2;
+function door() {
+  if (!onFoot && canExit()) {
+    if (running) start(); car.speed = 0;
+    Object.assign(player, { x: car.x - Math.cos(car.heading) * 1.8, z: car.z + Math.sin(car.heading) * 1.8, y: 0, vy: 0, mode: 'walk', heading: car.heading });
+    yaw = car.heading; foot(true);
+  } else if (onFoot && nearCar()) foot(false);
+}
+$('door').onclick = door;
+$('horn').onclick = horn;
+$('music').checked = save.music ?? true;
+function buy() {
+  const k = onFoot && nearShop(player);
+  if (!k || coins < k.price) return;
+  coins -= k.price; bag[k.name] = (bag[k.name] || 0) + 1; chime(); persist();
+}
+$('buy').onclick = buy;
+$('act').onclick = () => action(player);
+$('jump').onpointerdown = () => jump(player);
+const pad = $('joy');
+const move = e => {
+  if (!pad.hasPointerCapture(e.pointerId)) return;
+  const r = pad.getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width / 2) / 45, y = (e.clientY - r.top - r.height / 2) / 45;
+  const l = Math.max(1, Math.hypot(x, y)); joy.x = x / l; joy.y = y / l;
+  $('knob').style.transform = `translate(${joy.x * 40}px,${joy.y * 40}px)`;
+};
+pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); move(e); };
+pad.onpointermove = move;
+pad.onpointerup = pad.onpointercancel = () => { joy.x = joy.y = 0; $('knob').style.transform = ''; };
+let drag = null;
+$('game').onpointerdown = e => drag = { id: e.pointerId, x: e.clientX };
+$('game').onpointermove = e => { if (drag?.id === e.pointerId && onFoot) { yaw -= (e.clientX - drag.x) * .008; drag.x = e.clientX; } };
+$('game').onpointerup = $('game').onpointercancel = () => drag = null;
+const start = () => { running = !running; if (running) ignition(); $('start').textContent = running ? 'Stop engine' : 'Start engine'; };
 
 $('play').onclick = $('resume').onclick = () => setState('play');
 $('pause').onclick = () => setState('paused');
 $('quit').onclick = () => setState('menu');
-$('restart').onclick = () => { Object.assign(car, { x: -2.2, z: 0, heading: 0, speed: 0 }); setGear(1); setState('play'); };
+$('restart').onclick = () => { Object.assign(car, { x: -2.2, z: 0, heading: 0, speed: 0 }); setGear(1); foot(false); setState('play'); };
 $('cam').onclick = () => view = (view + 1) % 3;
 $('gear').onclick = toggleGear;
 $('start').onclick = start;
@@ -316,21 +525,22 @@ const keys = { KeyW: 'gas', ArrowUp: 'gas', KeyS: 'brake', ArrowDown: 'brake', S
 addEventListener('keydown', e => {
   if (state !== 'play') return;
   if (keys[e.code]) { e.preventDefault(); input[keys[e.code]] = 1; }
-  if (!e.repeat) { if (e.code === 'KeyR') toggleGear(); if (e.code === 'KeyE') start(); if (e.code === 'KeyC') $('cam').click(); if (e.code === 'Escape') setState('paused'); }
+  if (e.code.startsWith('Shift')) input.run = 1;
+  if (!e.repeat) { if (e.code === 'KeyF') door(); if (e.code === 'KeyH' && !onFoot) horn(); if (e.code === 'KeyB') buy(); if (onFoot) { if (e.code === 'Space') jump(player); if (e.code === 'KeyG') action(player); } if (!onFoot && e.code === 'KeyR') toggleGear(); if (!onFoot && e.code === 'KeyE') start(); if (e.code === 'KeyC') $('cam').click(); if (e.code === 'Escape') setState('paused'); }
 });
-addEventListener('keyup', e => { if (keys[e.code]) input[keys[e.code]] = 0; });
+addEventListener('keyup', e => { if (keys[e.code]) input[keys[e.code]] = 0; if (e.code.startsWith('Shift')) input.run = 0; });
 addEventListener('blur', release);
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') setState('paused'); });
 addEventListener('contextmenu', e => e.preventDefault());
 
 const map = $('map').getContext('2d');
-function drawMap() {
+function drawMap(f, h) {
   map.fillStyle = '#5f8f45'; map.fillRect(0, 0, 240, 240);
-  map.save(); map.translate(120, 120); map.rotate(car.heading); map.scale(1.6, 1.6); map.translate(car.x, car.z);
+  map.save(); map.translate(120, 120); map.rotate(h); map.scale(1.6, 1.6); map.translate(f.x, f.z);
   // world (x,z) is drawn at (-x,-z)
   const rect = (x, z, w, d, c) => { map.fillStyle = c; map.fillRect(-x - w / 2, -z - d / 2, w, d); };
   rect(0, 232, 400, 125, '#dcb56e'); rect(0, 440, 400, 290, '#15789a'); rect(0, 95, 9, 230, '#444');
-  rect(20, 216, 32, 34, '#666'); rect(BAY.x, BAY.z, 7, 8, '#2fbf8f');
+  rect(20, 216, 32, 34, '#666'); rect(BAY.x, BAY.z, 7, 8, '#2fbf8f'); rect(car.x, car.z, 4, 4, '#fff'); STALLS.forEach(k => rect(k.x, k.z, 6, 4, '#b4472b'));
   map.restore();
   map.fillStyle = '#fff'; map.strokeStyle = '#000'; map.beginPath(); map.moveTo(120, 106); map.lineTo(130, 134); map.lineTo(110, 134); map.closePath(); map.fill(); map.stroke();
 }
@@ -340,21 +550,41 @@ let sec = 0, saved = 0, snap = true;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), .05); sec += dt;
   if (state !== 'paused') animateWorld(sec);
-  if (state === 'play') updateCar(car, input, gear, running, dt);
+  if (state === 'play' && !onFoot) updateCar(car, input, gear, running, dt);
   else updateCar(car, { gas: 0, brake: 1, left: 0, right: 0 }, gear, false, 0);
+  if (state === 'play' && onFoot) {
+    const jx = joy.x || input.right - input.left, jy = joy.y || input.brake - input.gas;
+    yaw -= jx * dt * .9;
+    updatePlayer(player, jx, jy, input.run, yaw, car, sec, dt);
+  }
+  const focus = onFoot ? player : car, heading = onFoot ? yaw : car.heading;
   const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
   const [back, up, ahead] = [[7, 3, 4], [12, 6, 4], [-.9, 1.65, 10]][view];
   eye.set(car.x - fx * back, up, car.z - fz * back);
-  if (snap || view === 2) camera.position.copy(eye); else camera.position.lerp(eye, 1 - Math.exp(-6 * dt));
+  if (onFoot) { const dist = [5.5, 9, 3.5][view]; eye.set(player.x - Math.sin(yaw) * dist, dist * .45 + .8, player.z - Math.cos(yaw) * dist); }
+  if (snap || (view === 2 && !onFoot)) camera.position.copy(eye); else camera.position.lerp(eye, 1 - Math.exp(-6 * dt));
   snap = false;
-  camera.lookAt(look.set(car.x + fx * ahead, 1.1, car.z + fz * ahead));
-  sun.position.set(car.x - 30, 35, car.z + 40); sun.target.position.set(car.x, 0, car.z);
-  updateAudio($('sound').checked, running, car.speed, car.z, sec);
+  camera.lookAt(onFoot ? look.set(player.x, 1.2, player.z) : look.set(car.x + fx * ahead, 1.1, car.z + fz * ahead));
+  sun.position.set(focus.x - 30, 35, focus.z + 40); sun.target.position.set(focus.x, 0, focus.z);
+  updateAudio($('sound').checked, running, car.speed, focus.z, sec, { music: $('music').checked, gas: !onFoot && input.gas, brake: !onFoot && input.brake, run: input.run,
+    walking: state === 'play' && onFoot && player.mode === 'walk' && !!(joy.x || joy.y || input.gas || input.brake || input.left || input.right) });
   const inBay = Math.abs(car.x - BAY.x) < 1.6 && Math.abs(car.z - BAY.z) < 1.6 && Math.abs(car.speed) < .2;
   if (inBay) parked = true; else if (Math.abs(car.speed) > 1) parked = false;
   $('speed').textContent = Math.round(Math.abs(car.speed) * 3.6);
   $('goal').textContent = parked ? 'Parked. Welcome to Hello Beach!' : !running ? 'Start the engine' : car.z < 190 ? 'Drive to the beach gate' : 'Park in the green bay';
-  drawMap();
+  const show = onFoot ? nearCar() : canExit();
+  $('door').hidden = !show; $('door').textContent = onFoot ? 'Get in car' : 'Get out of car';
+  if (onFoot) {
+    $('act').textContent = actionLabel(player); $('speed').parentElement.firstElementChild.textContent = 0;
+    $('goal').textContent = player.z > 291 ? 'Swimming!' : player.mode === 'relax' ? 'Relaxing by the sea' : 'Enjoy the beach: swim, dance, relax, kick the ball';
+  }
+  const shop = onFoot && nearShop(player);
+  $('buy').hidden = !shop;
+  if (shop) $('buy').textContent = coins < shop.price ? 'Not enough coins' : `Buy ${shop.name} ₹${shop.price}`;
+  const items = Object.entries(bag).map(([n, c]) => `${n} ×${c}`).join(', ');
+  $('wallet').textContent = `🪙 ${coins}` + (items ? ` | ${items}` : '');
+  $('horn').hidden = onFoot;
+  drawMap(focus, heading);
   renderer.render(scene, camera);
   if (state === 'play' && sec > saved) { persist(); saved = sec + 2; }
 });
